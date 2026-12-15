@@ -56,6 +56,7 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   getComposerDraftSnapshot,
+  rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
   countComposerDraftAttachmentsAfterSelection,
@@ -283,6 +284,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
+  const acceptedSuggestionCaretRef = useRef<number | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const pendingPastedTextAttachmentCountRef = useRef(0);
   const pendingNativeImagePasteCountRef = useRef(0);
@@ -1065,15 +1067,38 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                       if (offeredPromptSuggestion !== null && text === " ") {
                         const end = offeredPromptSuggestion.length;
                         props.onChangeDraftMessage(offeredPromptSuggestion);
+                        rememberComposerDraftSelection(composerDraftKey, offeredPromptSuggestion, {
+                          start: end,
+                          end,
+                        });
+                        composerMenu.onSelectionChange({ start: end, end });
+                        acceptedSuggestionCaretRef.current = end;
                         // UIKit places its caret after the typed space once this edit returns.
-                        requestAnimationFrame(() =>
-                          inputRef.current?.setSelection({ start: end, end }),
-                        );
+                        requestAnimationFrame(() => {
+                          acceptedSuggestionCaretRef.current = null;
+                          inputRef.current?.setSelection({ start: end, end });
+                        });
                         return;
                       }
                       props.onChangeDraftMessage(text);
                     }}
-                    onSelectionChange={composerMenu.onSelectionChange}
+                    onSelectionChange={(selection) => {
+                      // The typed space's caret ({1,1}) follows the accepted text in the same event.
+                      const caret = acceptedSuggestionCaretRef.current;
+                      if (caret === null) {
+                        composerMenu.onSelectionChange(selection);
+                        return;
+                      }
+                      rememberComposerDraftSelection(
+                        composerDraftKey,
+                        getComposerDraftSnapshot(composerDraftKey).text,
+                        {
+                          start: caret,
+                          end: caret,
+                        },
+                      );
+                      composerMenu.onSelectionChange({ start: caret, end: caret });
+                    }}
                     onPasteImages={(uris) => {
                       if (isSubmissionLocked) return;
                       pendingNativeImagePasteCountRef.current += 1;
