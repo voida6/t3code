@@ -1076,6 +1076,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         // UIKit places its caret after the typed space once this edit returns.
                         requestAnimationFrame(() => {
                           acceptedSuggestionCaretRef.current = null;
+                          if (
+                            getComposerDraftSnapshot(composerDraftKey).text !==
+                            offeredPromptSuggestion
+                          ) {
+                            return;
+                          }
                           inputRef.current?.setSelection({ start: end, end });
                         });
                         return;
@@ -1089,6 +1095,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                         composerMenu.onSelectionChange(selection);
                         return;
                       }
+                      acceptedSuggestionCaretRef.current = null;
                       rememberComposerDraftSelection(
                         composerDraftKey,
                         getComposerDraftSnapshot(composerDraftKey).text,
