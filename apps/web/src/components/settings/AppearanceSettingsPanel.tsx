@@ -204,6 +204,7 @@ export function AppearanceSettingsPanel() {
               </output>
               <input
                 aria-label={gt`Contrast`}
+                aria-valuetext={`${settings.appearanceContrast}%`}
                 className="settings-slider min-w-0 flex-1"
                 id="appearance-contrast"
                 max={MAX_APPEARANCE_CONTRAST}
@@ -250,6 +251,7 @@ export function AppearanceSettingsPanel() {
               </output>
               <input
                 aria-label={gt`Glass opacity`}
+                aria-valuetext={`${settings.glassOpacity}%`}
                 className="settings-slider min-w-0 flex-1"
                 id="glass-opacity"
                 max={MAX_GLASS_OPACITY}
