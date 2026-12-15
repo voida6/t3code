@@ -1111,7 +1111,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --settings-slider-fill-position: calc(
       var(--settings-slider-progress) + var(--settings-slider-fill-offset)
     );
-    /* The unfilled track must read at 3:1 against the card (WCAG 1.4.11). */
+    /* At default contrast the unfilled track reads at 3:1 against the card (WCAG 1.4.11). */
     --settings-slider-track: color-mix(in srgb, var(--contrast-muted-foreground) 80%, transparent);
     appearance: none;
     height: 1.5rem;
