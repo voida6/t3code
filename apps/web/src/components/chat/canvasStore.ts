@@ -245,6 +245,12 @@ export function resolveChatCanvasModel({
     lane,
     layout,
     chatLaneInsetEnd,
+    // The chat column centers itself and can clear the card with no inset, but the banner lane
+    // spans the canvas and has to stop short of an open inline card itself.
+    bannerLaneInsetEnd:
+      detailsCardInlineOpen && detailsCardPlacement
+        ? `max(${chatLaneInsetEnd}, ${detailsCardPlacement.right + detailsCardPlacement.width + DETAILS_CARD_CLEARANCE}px)`
+        : chatLaneInsetEnd,
     detailsCardTopInset,
     preferredDetailsCard,
     detailsCardPlacement,

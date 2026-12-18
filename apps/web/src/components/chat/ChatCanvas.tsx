@@ -230,6 +230,7 @@ export function ChatCanvas({
             "--chat-timeline-gutter": `${measurements.timelineGutter}px`,
             "--chat-lane-inset-start": `${layout.chat.insetStart}px`,
             "--chat-lane-inset-end": model.chatLaneInsetEnd,
+            "--chat-banner-lane-inset-end": model.bannerLaneInsetEnd,
             ...htmlPreviewLane,
           } as CSSProperties
         }
