@@ -1,0 +1,20 @@
+    1 ms  --- quiet poll 1 (nothing new on the remote): poll start
+ 1179 ms  --- quiet poll 1 (nothing new on the remote): poll end
+ 1183 ms  --- quiet poll 2 (nothing new on the remote): poll start
+ 2190 ms  --- quiet poll 2 (nothing new on the remote): poll end
+ 2192 ms  --- quiet poll 3 (nothing new on the remote): poll start
+ 3284 ms  --- quiet poll 3 (nothing new on the remote): poll end
+ 3284 ms  --- quiet poll 4 (nothing new on the remote): poll start
+ 4268 ms  --- quiet poll 4 (nothing new on the remote): poll end
+ 4270 ms  --- quiet poll 5 (nothing new on the remote): poll start
+ 5253 ms  --- quiet poll 5 (nothing new on the remote): poll end
+ 6026 ms  --- poll 6 (one new remote commit): poll start
+ 6663 ms  CREATED  .git/objects/tmp_objdir-t3code-WxemOa
+ 7280 ms  CREATED  .git/objects/24
+ 7343 ms  CREATED  .git/objects/3f
+ 7406 ms  CREATED  .git/objects/9c
+ 7519 ms  DELETED  .git/objects/tmp_objdir-t3code-WxemOa
+ 7867 ms  --- poll 6 (one new remote commit): poll end
+ 7869 ms  --- quiet poll 7: poll start
+ 8866 ms  --- quiet poll 7: poll end
+SUMMARY: 7 polls; T3 fetch directories created: 1; deleted: 1
