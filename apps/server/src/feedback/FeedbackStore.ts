@@ -353,6 +353,24 @@ const make = Effect.gen(function* () {
             return yield* settle("sent", yield* decodeTrace(stored.trace));
           }
           if (input.answer === "decline") return yield* settle("declined");
+          const closeAsOff = Effect.gen(function* () {
+            yield* settle("cancelled");
+            return yield* fail("feedback_off");
+          });
+          // The mode wins over telemetry: with both off, Send still closes the card as feedback_off.
+          const modeOff = yield* settings
+            .withSettingsSnapshot(({ agentFeedback: { mode } }) => allowedBy(mode, true, "mcp"))
+            .pipe(
+              Effect.as(false),
+              Effect.catchTags({
+                FeedbackOffError: () => Effect.succeed(true),
+                FeedbackNotRequestedError: Effect.die,
+              }),
+              Effect.mapError(storageError),
+            );
+          if (modeOff) return yield* closeAsOff;
+          // Refused before anything is stored, so the card stays open and Don't send still works.
+          if ((yield* analytics.consent) !== "on") return yield* fail("telemetry_off");
 
           const trace =
             input.includeConversation === true && item.conversationTrace !== undefined
@@ -371,10 +389,7 @@ const make = Effect.gen(function* () {
             Effect.as(false),
             Effect.catchTags({ FeedbackOffError: () => Effect.succeed(true) }),
           );
-          if (off) {
-            yield* settle("cancelled");
-            return yield* fail("feedback_off");
-          }
+          if (off) return yield* closeAsOff;
           const sent = yield* deliver(
             report,
             run === undefined ? {} : providerDimensions(providerList, run.modelSelection),

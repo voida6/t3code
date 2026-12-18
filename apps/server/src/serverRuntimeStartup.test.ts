@@ -431,6 +431,7 @@ const layerStartupDependencies = (options: {
       AnalyticsService.AnalyticsService,
       AnalyticsService.AnalyticsService.of({
         record: () => Effect.succeed(false),
+        consent: Effect.succeed("off" as const),
         flush: Effect.void,
         recordOwners: () => Effect.void,
       }),

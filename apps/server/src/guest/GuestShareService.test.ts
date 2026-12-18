@@ -128,6 +128,7 @@ const layerAnalytics = Layer.succeed(
   AnalyticsService.AnalyticsService,
   AnalyticsService.AnalyticsService.of({
     record: () => Effect.succeed(true),
+    consent: Effect.succeed("off" as const),
     flush: Effect.void,
     recordOwners: () => Effect.void,
   }),

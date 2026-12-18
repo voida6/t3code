@@ -237,6 +237,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
             analyticsEvents.push({ event, properties });
             return true;
           }),
+    consent: Effect.succeed("off" as const),
     flush: Effect.void,
     recordOwners: () => Effect.void,
   });

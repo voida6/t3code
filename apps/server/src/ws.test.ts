@@ -82,6 +82,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -494,7 +495,10 @@ const makeLayerConfigSources = () => {
 
 const layerConfigSources = makeLayerConfigSources();
 
-const layerServerConfigRpcServices = (id: string) =>
+const layerServerConfigRpcServices = (
+  id: string,
+  consent: Effect.Effect<AnalyticsService.TelemetryConsent> = Effect.succeed("off" as const),
+) =>
   Layer.mergeAll(
     Layer.succeed(
       ServerEnvironment.ServerEnvironment,
@@ -518,6 +522,15 @@ const layerServerConfigRpcServices = (id: string) =>
           sessionCookieName: `${id}-session`,
         }),
     }),
+    Layer.succeed(
+      AnalyticsService.AnalyticsService,
+      AnalyticsService.AnalyticsService.of({
+        record: () => Effect.succeed(false),
+        consent,
+        flush: Effect.void,
+        recordOwners: () => Effect.void,
+      }),
+    ),
   );
 
 const ReplayTestLayer = Layer.mergeAll(
@@ -1685,6 +1698,7 @@ it.live.each([
         AnalyticsService.AnalyticsService,
         AnalyticsService.AnalyticsService.of({
           record: () => Effect.succeed(false),
+          consent: Effect.succeed("off" as const),
           flush: Effect.void,
           recordOwners: () => Effect.void,
         }),
@@ -2127,6 +2141,56 @@ it.effect(
       const recovered = yield* Queue.take(responses);
       if (recovered.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
       assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+      yield* acknowledge;
+
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect.each(["off", "on"] as const)(
+  "subscribeServerConfig omits telemetry while desktop consent is pending, then sends %s without a reconnect",
+  (settled) =>
+    Effect.gen(function* () {
+      const consent = yield* Ref.make<AnalyticsService.TelemetryConsent>("pending");
+      const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+      const server = yield* RpcServer.makeNoSerialization(
+        RpcGroup.make(WsSubscribeServerConfigRpc),
+        {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (event) => Queue.offer(responses, event), {
+                  discard: true,
+                })
+              : Effect.void,
+        },
+      ).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("config-consent-test").pipe(
+            Layer.provide(layerServerConfigRpcServices("config-consent-test", Ref.get(consent))),
+          ),
+        ),
+      );
+      const requestId = RpcMessage.RequestId("config-consent");
+      const acknowledge = server.write(0, { _tag: "Ack", requestId });
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: {},
+        headers: Headers.empty,
+      });
+
+      const snapshot = yield* Queue.take(responses);
+      if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+      assert.isUndefined(snapshot.config.observability.telemetryEnabled);
+      yield* acknowledge;
+
+      yield* Ref.set(consent, settled);
+      yield* TestClock.adjust("250 millis");
+      const resolved = yield* Queue.take(responses);
+      if (resolved.type !== "snapshot") return yield* Effect.die("Expected a config snapshot");
+      assert.equal(resolved.config.observability.telemetryEnabled, settled === "on");
       yield* acknowledge;
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });

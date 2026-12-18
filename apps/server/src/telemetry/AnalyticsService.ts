@@ -107,6 +107,9 @@ const wslDistroFamily = (distroName: string): string | undefined => {
   return WSL_DISTRO_FAMILIES.find(([prefix]) => name.startsWith(prefix))?.[1] ?? "other";
 };
 
+/** `pending` is a desktop app still reading the user's shell choice; nothing is sent until it settles. */
+export type TelemetryConsent = "on" | "off" | "pending";
+
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
@@ -116,6 +119,9 @@ export class AnalyticsService extends Context.Service<
       properties?: Readonly<Record<string, unknown>>,
       options?: { readonly anonymous?: boolean },
     ) => Effect.Effect<boolean>;
+
+    /** Whether `record` would send right now, for callers that must say so before they try. */
+    readonly consent: Effect.Effect<TelemetryConsent>;
 
     readonly flush: Effect.Effect<void>;
 
@@ -158,12 +164,12 @@ export const make = Effect.gen(function* () {
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
   // A cached PATH does not establish consent from the current login shell.
-  const telemetryEnabled = Effect.suspend(() => {
+  const consent: Effect.Effect<TelemetryConsent> = Effect.suspend(() => {
     if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
-      return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
+      return Effect.succeed("off");
+    if (!awaitingShellConsent) return Effect.succeed("on");
     if (hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
-      return Effect.succeed(false);
+      return Effect.succeed("pending");
     const preference = hostEnvironment.T3CODE_TELEMETRY_ENABLED;
     return Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(
       Config.withDefault(enabledByDefault),
@@ -173,9 +179,11 @@ export const make = Effect.gen(function* () {
           env: preference === undefined ? {} : { T3CODE_TELEMETRY_ENABLED: preference },
         }),
       ),
-      Effect.orElseSucceed(() => false),
+      Effect.map((enabled): TelemetryConsent => (enabled ? "on" : "off")),
+      Effect.orElseSucceed((): TelemetryConsent => "off"),
     );
   });
+  const telemetryEnabled = Effect.map(consent, (state) => state === "on");
   const httpClient = yield* HttpClient.HttpClient;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
@@ -413,7 +421,7 @@ export const make = Effect.gen(function* () {
     flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
-  return AnalyticsService.of({ record, flush, recordOwners });
+  return AnalyticsService.of({ record, consent, flush, recordOwners });
 });
 
 export const layer = Layer.effect(AnalyticsService, make);

@@ -7,6 +7,7 @@ import {
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
   type FeedbackRequestItem,
+  feedbackTelemetryNotice,
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
@@ -85,6 +86,10 @@ function PendingFeedbackRequest(props: {
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
+  const telemetryNotice = feedbackTelemetryNotice(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId)),
+    m,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
@@ -116,6 +121,7 @@ function PendingFeedbackRequest(props: {
     );
   };
   const disabled = submitting || !canAnswer;
+  const sendDisabled = disabled || telemetryNotice !== null;
 
   return (
     <section
@@ -147,7 +153,7 @@ function PendingFeedbackRequest(props: {
               size="sm"
               checked={includeConversation}
               onCheckedChange={setIncludeConversation}
-              disabled={disabled}
+              disabled={sendDisabled}
             />
           </label>
         ) : null}
@@ -162,9 +168,13 @@ function PendingFeedbackRequest(props: {
           <p className="px-1 text-xs text-muted-foreground">
             <T>Only someone who can run agents on this machine can send or decline it.</T>
           </p>
+        ) : telemetryNotice !== null ? (
+          <p role="status" className="px-1 text-xs text-muted-foreground">
+            {telemetryNotice}
+          </p>
         ) : null}
         <div className="flex flex-wrap items-center justify-end gap-1">
-          <Button type="button" disabled={disabled} onClick={() => void send("send")}>
+          <Button type="button" disabled={sendDisabled} onClick={() => void send("send")}>
             <T>Send</T>
           </Button>
           <Button

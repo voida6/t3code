@@ -151,6 +151,18 @@ export function feedbackConversationHint(trace: Trace, resolve: M = mSource): st
   );
 }
 
+/** Why Send can't work: the server only reports `telemetryEnabled` once telemetry is decided. */
+export function feedbackTelemetryNotice(
+  config: { readonly observability: { readonly telemetryEnabled?: boolean } } | null | undefined,
+  resolve: M = mSource,
+): string | null {
+  return config?.observability.telemetryEnabled === false
+    ? resolve(
+        msg`Telemetry is off on this computer, so this report can't be sent. You can still close it with Don't send.`,
+      )
+    : null;
+}
+
 /** The server's own message for a failed answer, else a generic one. */
 export function feedbackRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   return typeof failure === "object" &&

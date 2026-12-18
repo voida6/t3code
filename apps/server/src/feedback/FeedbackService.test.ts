@@ -234,6 +234,8 @@ const withHarness = <A, E>(
     readonly setActiveRun: (targetRunId: RunId) => Effect.Effect<void>;
     readonly setTraceItems: (items: ReadonlyArray<OrchestrationV2TurnItem>) => Effect.Effect<void>;
     readonly telemetry: Ref.Ref<boolean>;
+    /** Makes the telemetry check pass while delivery still refuses: it turned off in between. */
+    readonly telemetryFlipsAfterCheck: Ref.Ref<boolean>;
     readonly events: Ref.Ref<ReadonlyArray<AnalyticsEvent>>;
     readonly cards: Queue.Queue<CardRecord>;
     readonly shownCards: Effect.Effect<
@@ -254,6 +256,7 @@ const withHarness = <A, E>(
 ) =>
   Effect.gen(function* () {
     const telemetry = yield* Ref.make(true);
+    const telemetryFlipsAfterCheck = yield* Ref.make(false);
     const events = yield* Ref.make<ReadonlyArray<AnalyticsEvent>>([]);
     // Every feedback card the service records, in order.
     const cards = yield* Queue.unbounded<CardRecord>();
@@ -345,6 +348,9 @@ const withHarness = <A, E>(
                 : Effect.void,
             ),
           ),
+        consent: Effect.all([Ref.get(telemetry), Ref.get(telemetryFlipsAfterCheck)]).pipe(
+          Effect.map(([on, flips]) => (on || flips ? "on" : "off")),
+        ),
         flush: Effect.void,
         recordOwners: () => Effect.void,
       }),
@@ -523,6 +529,7 @@ const withHarness = <A, E>(
         setActiveRun,
         setTraceItems,
         telemetry,
+        telemetryFlipsAfterCheck,
         events,
         cards,
         shownCards,
@@ -595,10 +602,11 @@ it.effect("stores nothing and fails when agent feedback is off", () =>
 );
 
 it.effect("scrubs the caller's private values and sends only the event contract", () =>
-  withHarness(({ telemetry, events, cards }) =>
+  withHarness(({ telemetry, telemetryFlipsAfterCheck, events, cards }) =>
     Effect.gen(function* () {
       const feedback = yield* Feedback.FeedbackService;
       yield* Ref.set(telemetry, false);
+      yield* Ref.set(telemetryFlipsAfterCheck, true);
       const {
         stored: local,
         card,
@@ -635,6 +643,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
       expect(closed.conversationTrace).toBeUndefined();
 
       yield* Ref.set(telemetry, true);
+      yield* Ref.set(telemetryFlipsAfterCheck, false);
       const sent = yield* feedback.submit({ ...input, subject: "t3 thread show" }, fromThread);
       expect("sent" in sent && sent.sent).toBe(true);
       expect(yield* Ref.get(events)).toEqual([
@@ -1061,6 +1070,45 @@ it.effect("Send works after the turn stopped, while a later turn runs, and after
       const [stored] = yield* listFeedbackReports;
       expect(stored).toMatchObject({ trace: card.conversationTrace, sent: true });
       expect(yield* Ref.get(events)).toHaveLength(1);
+    }),
+  ),
+);
+
+it.effect("Send refuses while telemetry is off and leaves the card open to send or decline", () =>
+  withHarness(({ telemetry, events, cards }) =>
+    Effect.gen(function* () {
+      const card = yield* show(cards, requested);
+      yield* Ref.set(telemetry, false);
+      expect((yield* Effect.flip(answer(card, "send", true))).reason).toBe("telemetry_off");
+      expect(yield* listFeedbackReports).toEqual([]);
+      expect(yield* Ref.get(events)).toEqual([]);
+
+      // Turning telemetry back on lets the same card send.
+      yield* Ref.set(telemetry, true);
+      yield* answer(card, "send");
+      expect((yield* Queue.take(cards)).feedbackStatus).toBe("sent");
+      expect(yield* Ref.get(events)).toHaveLength(1);
+
+      // Declining never needs telemetry.
+      const declined = yield* show(cards, requested);
+      yield* Ref.set(telemetry, false);
+      yield* answer(declined, "decline");
+      expect((yield* Queue.take(cards)).feedbackStatus).toBe("declined");
+    }),
+  ),
+);
+
+it.effect("Send with feedback Off and telemetry off still closes the card as feedback_off", () =>
+  withHarness(({ setMode, telemetry, events, cards }) =>
+    Effect.gen(function* () {
+      const card = yield* show(cards, requested);
+      yield* setMode("off");
+      yield* Ref.set(telemetry, false);
+      expect((yield* Effect.flip(answer(card, "send", true))).reason).toBe("feedback_off");
+      expect((yield* Queue.take(cards)).feedbackStatus).toBe("cancelled");
+      yield* setMode("auto");
+      expect(yield* listFeedbackReports).toEqual([]);
+      expect(yield* Ref.get(events)).toEqual([]);
     }),
   ),
 );

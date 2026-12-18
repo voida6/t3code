@@ -32,6 +32,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -405,9 +406,13 @@ const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
-  options?: { readonly discoveryDeltas?: boolean },
+  options?: {
+    readonly discoveryDeltas?: boolean;
+    readonly telemetryConsent?: Effect.Effect<AnalyticsService.TelemetryConsent>;
+  },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
+  const telemetryConsent = options?.telemetryConsent;
   // A settings change can rename the environment; its label rides along to the accumulator.
   const labelledUpdates = liveUpdates.pipe(
     Stream.mapEffect(
@@ -471,11 +476,32 @@ const withLateConfigDiscovery = <E, R>(
         )
       : Stream.empty;
 
+  // The snapshot omits telemetry while the desktop shell's consent is pending; send it once settled.
+  const lateTelemetryConsent =
+    telemetryConsent !== undefined && config.observability.telemetryEnabled === undefined
+      ? Stream.fromEffect(
+          telemetryConsent.pipe(
+            Effect.repeat({
+              schedule: Schedule.spaced("250 millis"),
+              until: (state) => state !== "pending",
+            }),
+          ),
+        ).pipe(
+          Stream.map((state) => ({
+            type: "telemetryConsentResolved" as const,
+            enabled: state === "on",
+          })),
+        )
+      : Stream.empty;
+
   return Stream.merge(
     labelledUpdates,
     Stream.merge(
       lateEditorConfig,
-      Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
+      Stream.merge(
+        lateRemoteOpenTargets,
+        Stream.merge(lateDirectEndpoints, Stream.merge(lateScratchRoot, lateTelemetryConsent)),
+      ),
     ),
   ).pipe(
     Stream.mapAccum(
@@ -534,6 +560,13 @@ const withLateConfigDiscovery = <E, R>(
           }
           case "scratchRootResolved": {
             const next = { ...current, scratchWorkspaceRoot: event.root };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "telemetryConsentResolved": {
+            const next = {
+              ...current,
+              observability: { ...current.observability, telemetryEnabled: event.enabled },
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -2257,6 +2290,7 @@ export const layerServerConfigWsRpc = (options: {
       const config = yield* ServerConfig.ServerConfig;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const analytics = yield* AnalyticsService.AnalyticsService;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -2348,6 +2382,8 @@ export const layerServerConfigWsRpc = (options: {
               : directEndpoints.resolve()),
         });
 
+        const telemetry = yield* analytics.consent;
+
         return {
           environment:
             directFileAttachments && environment.capabilities.fileAttachments !== undefined
@@ -2404,6 +2440,7 @@ export const layerServerConfigWsRpc = (options: {
               hostEnvironment,
               serverSettings.managedPolicy,
             ),
+            ...(telemetry === "pending" ? {} : { telemetryEnabled: telemetry === "on" }),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2776,7 +2813,10 @@ export const layerServerConfigWsRpc = (options: {
                 { resolve: () => directDiscovery.settled },
                 serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
                 managedFolders.settledScratchRoot,
-                { discoveryDeltas: input.discoveryDeltas === true },
+                {
+                  discoveryDeltas: input.discoveryDeltas === true,
+                  telemetryConsent: analytics.consent,
+                },
               );
               const events = Stream.concat(
                 rpcInitialItems([

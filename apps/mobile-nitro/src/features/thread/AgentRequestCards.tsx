@@ -6,6 +6,7 @@ import {
   feedbackRequestDisplay,
   feedbackRequestFailureMessage,
   type FeedbackRequestItem,
+  feedbackTelemetryNotice,
   feedbackTraceLines,
   feedbackTraceSummary,
 } from "@t3tools/client-runtime/feedback-request";
@@ -402,12 +403,17 @@ function PendingFeedbackRequest(props: {
   const canAnswer = useAtomValue(
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
+  const telemetryNotice = feedbackTelemetryNotice(
+    useAtomValue(serverEnvironment.configValueAtom(props.environmentId)),
+    m,
+  );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
   // Two taps can land before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
   const disabled = submitting || !canAnswer;
+  const sendDisabled = disabled || telemetryNotice !== null;
 
   const send = async (reply: "send" | "decline") => {
     if (inFlight.current) return;
@@ -459,7 +465,7 @@ function PendingFeedbackRequest(props: {
           </View>
           <Switch
             value={includeConversation}
-            disabled={disabled}
+            disabled={sendDisabled}
             onChange={setIncludeConversation}
           />
         </View>
@@ -471,12 +477,14 @@ function PendingFeedbackRequest(props: {
         <RequestNote>
           {m(msg("Only someone who can run agents on this machine can send or decline it."))}
         </RequestNote>
+      ) : telemetryNotice !== null ? (
+        <RequestNote>{telemetryNotice}</RequestNote>
       ) : null}
       <Button
         label={m(msg("Send"))}
         tone="primary"
         fullWidth
-        disabled={disabled}
+        disabled={sendDisabled}
         onPress={() => void send("send")}
       />
       <Button

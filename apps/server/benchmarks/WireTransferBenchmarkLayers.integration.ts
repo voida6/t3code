@@ -277,6 +277,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       AnalyticsService.AnalyticsService,
       AnalyticsService.AnalyticsService.of({
         record: Effect.fn("wireBench.AnalyticsService.record")(() => Effect.succeed(false)),
+        consent: Effect.succeed("off" as const),
         flush: Effect.void,
         recordOwners: Effect.fn("wireBench.AnalyticsService.recordOwners")(() => Effect.void),
       }),

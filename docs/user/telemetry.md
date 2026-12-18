@@ -27,6 +27,8 @@ Optional tool for agents to report T3 Code bugs or missing capabilities. Configu
 
 Approval cards show exact payloads (expected/actual/workaround, turn outline with no text, and optional **Include the conversation** up to 16 KB). File paths, usernames, hostnames, git remotes, and secret-like strings are scrubbed before saving, and reports use one-off random IDs. Inspect local reports with `t3 feedback list [--json]`.
 
+Reports are delivered through the same pipeline as product usage events, so they can't be sent while telemetry is disabled. The approval card says so and disables **Send**; **Don't send** still works.
+
 ## Agent activity for mobile notifications
 
 **Settings → Sharing & access → Publish agent activity** sends project/thread titles, model names, and turn status to the T3 Connect relay for [mobile notifications and live activities](./mobile-notifications.md). This is independent of telemetry—turn it off directly on the host if you don't want it.

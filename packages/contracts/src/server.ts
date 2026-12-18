@@ -776,6 +776,8 @@ export const ServerObservability = Schema.Struct({
   ),
   /** Relay tracing policy for browsers opened from this server. */
   relayTracingAllowed: Schema.optionalKey(Schema.Boolean),
+  /** Whether usage events and agent feedback can be sent. Absent while a desktop app is still deciding, and from older servers. */
+  telemetryEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 
