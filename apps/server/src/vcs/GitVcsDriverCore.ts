@@ -2460,20 +2460,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
-  const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
-    cwd: string,
-    gitCommonDir: string,
-  ) {
-    const hostEnv = yield* HostProcess.Environment;
+  // Windows keeps the inherited key's own casing, so an override must name every variant.
+  const hostEnvAccess = (hostEnv: NodeJS.ProcessEnv) => {
     const envKeys = (name: string) =>
       hostPlatform === "win32"
         ? Object.keys(hostEnv)
             .filter((key) => key.toUpperCase() === name)
             .sort()
         : [name];
-    const inherited = (name: string) => hostEnv[envKeys(name)[0] ?? name];
-    const override = (name: string, value: string | undefined) =>
-      Object.fromEntries([...envKeys(name), name].map((key) => [key, value]));
+    return {
+      inherited: (name: string) => hostEnv[envKeys(name)[0] ?? name],
+      override: (name: string, value: string | undefined) =>
+        Object.fromEntries([...envKeys(name), name].map((key) => [key, value])),
+    };
+  };
+
+  const statusFetchSshEnv = Effect.fn("GitVcsDriver.statusFetchSshEnv")(function* (
+    cwd: string,
+    gitCommonDir: string,
+  ) {
+    const { inherited, override } = hostEnvAccess(yield* HostProcess.Environment);
 
     const operation = "GitVcsDriver.statusFetchSshEnv";
     const args = [
@@ -2631,10 +2637,120 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
+    const trackingPrefix = `refs/remotes/${remoteName}/`;
     const fetchOptions = {
       fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
       timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
     };
+    // The fetch below makes and deletes a directory in `objects/` each poll, which file-syncing
+    // tools churn on. Skip it when `ls-remote` shows every tracking ref already current. Any local
+    // doubt returns `false` and takes the fetch; a failed or timed-out `ls-remote` fails the poll,
+    // so a bad transport is not tried twice.
+    const remoteIsCurrent = Effect.fn("GitVcsDriver.fetchRemoteForStatus.probe")(function* (
+      sshEnv: NodeJS.ProcessEnv,
+    ) {
+      const gitDir = ["--git-dir", gitCommonDir];
+      const hostEnv = yield* HostProcess.Environment;
+      const configured = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.probe",
+        fetchCwd,
+        [
+          ...gitDir,
+          "config",
+          "--null",
+          "--get-regexp",
+          "^(remote\\..+\\.(fetch|prune|prunetags|uploadpack|followremotehead)|fetch\\.(prune|prunetags))$",
+        ],
+        // Fetch reads the whole config stack, which `GIT_CONFIG` would narrow to one file.
+        { allowNonZeroExit: true, env: hostEnvAccess(hostEnv).override("GIT_CONFIG", undefined) },
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (configured === null || configured.exitCode !== 0 || configured.stdoutTruncated) {
+        return false;
+      }
+      const settings = new Map<string, string[]>();
+      for (const record of configured.stdout.split("\0")) {
+        if (record === "") continue;
+        const separator = record.indexOf("\n");
+        const key = separator < 0 ? record : record.slice(0, separator);
+        const values = settings.get(key) ?? [];
+        values.push(separator < 0 ? "" : record.slice(separator + 1));
+        settings.set(key, values);
+      }
+      const remoteSetting = (name: string) => settings.get(`remote.${remoteName}.${name}`);
+      const refspecs = remoteSetting("fetch");
+      if (
+        refspecs?.length !== 1 ||
+        refspecs[0] !== `+refs/heads/*:refs/remotes/${remoteName}/*` ||
+        remoteSetting("uploadpack") !== undefined
+      ) {
+        return false;
+      }
+      const isOn = (values: string[] | undefined) => {
+        const value = values?.at(-1);
+        return value !== undefined && !/^(false|no|off|0)$/i.test(value);
+      };
+      // `always` lets a fetch move an existing `<remote>/HEAD`, which a skipped fetch would not.
+      if (remoteSetting("followremotehead")?.at(-1)?.toLowerCase() === "always") return false;
+      // Pruning also removes tracking refs the remote no longer has, and with `pruneTags` tags.
+      const prunes = isOn(remoteSetting("prune") ?? settings.get("fetch.prune"));
+      if (prunes && isOn(remoteSetting("prunetags") ?? settings.get("fetch.prunetags"))) {
+        return false;
+      }
+
+      const tracking = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.probe",
+        fetchCwd,
+        [
+          ...gitDir,
+          "for-each-ref",
+          "--format=%(objectname)%09%(refname)%09%(symref)",
+          trackingPrefix,
+        ],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.orElseSucceed(() => null));
+      if (tracking === null || tracking.exitCode !== 0 || tracking.stdoutTruncated) return false;
+
+      const local = new Map<string, string>();
+      for (const line of tracking.stdout.split("\n")) {
+        if (line === "") continue;
+        const [objectName, refName, symref] = line.split("\t");
+        if (objectName === undefined || refName === undefined || symref === undefined) return false;
+        if (refName === `${trackingPrefix}HEAD`) {
+          // Fetch leaves a symbolic `<remote>/HEAD` alone, but a direct one is a prune candidate.
+          if (symref === "") return false;
+        } else {
+          local.set(refName.slice(trackingPrefix.length), objectName);
+        }
+      }
+
+      // Same limit as the fetch it replaces; the caller's own deadline is separate.
+      const advertised = yield* executeGit(
+        "GitVcsDriver.fetchRemoteForStatus.probe",
+        fetchCwd,
+        [...gitDir, "ls-remote", "--heads", "--", remoteName],
+        {
+          ...fetchOptions,
+          env: { ...(yield* upstreamRefreshEnvironment), ...sshEnv },
+        },
+      );
+      if (advertised.stdoutTruncated) return false;
+      let heads = 0;
+      for (const line of advertised.stdout.split("\n")) {
+        if (line === "") continue;
+        const match = /^([0-9a-f]{40}|[0-9a-f]{64})\trefs\/heads\/(.+)$/.exec(line);
+        if (match === null || match[2] === "HEAD" || local.get(match[2]!) !== match[1])
+          return false;
+        heads += 1;
+      }
+      // No branches at all is rare enough to leave to the fetch.
+      return heads > 0 && (!prunes || heads === local.size);
+    });
+    const quietPoll = Effect.gen(function* () {
+      // Unreadable SSH settings are left to the fetch, which reports them.
+      const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir).pipe(Effect.option);
+      if (Option.isNone(sshEnv)) return Option.none<NodeJS.ProcessEnv>();
+      return (yield* remoteIsCurrent(sshEnv.value)) ? sshEnv : Option.none<NodeJS.ProcessEnv>();
+    }).pipe(Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }));
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
     // named like Git's own quarantine so `git gc` prunes one a crash left. Refs must not point at
@@ -2815,7 +2931,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Frequent poll deadlines and disconnected clients must not interrupt a
         // healthy writer. A separate safety limit prevents a hung transport from
         // occupying its worker slot indefinitely.
-        const fetch = isolatedFetch.pipe(
+        const fetch = quietPoll.pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => isolatedFetch,
+              onSome: (sshEnv) => Effect.succeed(sshEnv),
+            }),
+          ),
           Effect.tap(() =>
             Effect.sync(() => {
               statusRemoteRefreshFailures.delete(key);

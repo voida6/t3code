@@ -1181,7 +1181,7 @@ describe("pullCurrentBranch", () => {
     (failure) =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { cwd, updater, remoteHead } = yield* cloneBehindRemote;
+          const { cwd, updater, initialBranch, remoteHead } = yield* cloneBehindRemote;
           if (failure === "upstream-only") {
             yield* git(updater, ["push", "origin", "HEAD:refs/heads/other"]);
             yield* writeTextFile(cwd, ".git/refs/remotes/origin/other.lock", "");
@@ -1297,6 +1297,9 @@ describe("pullCurrentBranch", () => {
             } else {
               const error = yield* Effect.flip(driver.pullCurrentBranch(cwd));
               assert.equal(error.operation, "GitVcsDriver.pullCurrentBranch.pull");
+              // The failed pull still fetched, so only a newer remote commit leaves the fallback a fetch.
+              yield* git(updater, ["commit", "--allow-empty", "-m", "newer remote commit"]);
+              yield* git(updater, ["push", "origin", initialBranch]);
             }
             assert.equal(targetFetches, 0);
             yield* Deferred.succeed(release, undefined);
@@ -2285,6 +2288,7 @@ it.effect.each([
 
       const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
       const networkCommands: Array<ChildProcess.StandardCommand> = [];
+      const probes: Array<ChildProcess.StandardCommand> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         if (ChildProcess.isStandardCommand(command)) {
           if (command.args.includes("--show-scope")) {
@@ -2297,6 +2301,10 @@ it.effect.each([
               "",
             ].join("\0");
             return Effect.succeed(makeSuccessfulHandle(config));
+          }
+          if (command.args.includes("--heads")) {
+            probes.push(command);
+            return Effect.succeed(makeSuccessfulHandle(""));
           }
           if (command.args.includes("ls-remote")) {
             networkCommands.push(command);
@@ -2333,7 +2341,12 @@ it.effect.each([
           ? ["fetch", "ls-remote"]
           : ["fetch", "ls-remote", "fetch", "ls-remote"],
       );
+      // An unreadable SSH setting must stop the poll before any network probe.
+      assert.lengthOf(probes, scenario.expected === null ? 0 : 1);
       if (scenario.expected !== null) {
+        // The pre-fetch probe of the remote's branches uses the same SSH settings as the fetch.
+        assert.equal(probes[0]?.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
+        assert.equal(probes[0]?.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
         for (const command of networkCommands.slice(0, 2)) {
           assert.equal(command.options.env?.GIT_SSH_COMMAND, scenario.expected[0]);
           assert.equal(command.options.env?.GIT_SSH_VARIANT, scenario.expected[1]);
@@ -7051,6 +7064,47 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* Queue.take(repackExits), 0);
           assert.isAtLeast(Number(NodeFS.readFileSync(scoreFile, "utf8")), AGENT_OOM_SCORE_ADJ);
         }),
+    );
+
+    it.effect("background upstream polls skip the fetch until the remote moves", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+        const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        // Making and deleting a directory in objects/ moves its mtime, which file-syncing tools see.
+        const objects = path.join(cwd, ".git", "objects");
+        const past = 978_307_200;
+        NodeFS.utimesSync(objects, past, past);
+        for (let poll = 0; poll < 3; poll++) {
+          yield* driver.statusDetailsRemote(cwd);
+          yield* TestClock.adjust("20 minutes");
+        }
+        assert.equal(NodeFS.statSync(objects).mtimeMs, past * 1000);
+
+        yield* git(updater, ["clone", remote, "."]);
+        yield* git(updater, ["config", "user.email", "test@test.com"]);
+        yield* git(updater, ["config", "user.name", "Test"]);
+        yield* writeTextFile(updater, "remote.txt", "remote\n");
+        yield* git(updater, ["add", "remote.txt"]);
+        yield* git(updater, ["commit", "-m", "remote commit"]);
+        yield* git(updater, ["push", "origin", initialBranch]);
+        const remoteTip = (yield* git(updater, ["rev-parse", "HEAD"])).trim();
+
+        const status = yield* driver.statusDetailsRemote(cwd);
+
+        assert.equal(status.behindCount, 1);
+        assert.equal(
+          (yield* git(cwd, ["rev-parse", `refs/remotes/origin/${initialBranch}`])).trim(),
+          remoteTip,
+        );
+      }),
     );
 
     it.effect("leaves FETCH_HEAD to the user's own pulls in background upstream fetches", () =>
