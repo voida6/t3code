@@ -156,6 +156,33 @@ describe("T3 device instructions", () => {
       "PR #123 checks failed.\nPlease fix them.",
     );
     assert.equal(stripT3PromptInstructions(runtimeBlock), "");
+    // ACP replay chunks may be concatenated directly or joined with a newline.
+    for (const separator of ["", "\n"]) {
+      assert.equal(
+        stripT3PromptInstructions(`Run tests.${separator}${runtimeBlock}`),
+        "Run tests.",
+      );
+    }
+    const runtimeWithContext = buildRuntimeInstructions({
+      harness: "acpRegistry",
+      agentFeedback: "auto",
+      runtimePolicy: {
+        cwd: "/work/app",
+        workspace: {
+          folders: [{ name: "api", path: "/work/api", isGitRepository: true }],
+          extraRoots: [],
+        },
+      },
+    });
+    assert.equal(stripT3PromptInstructions(`Run tests.\n${runtimeWithContext}`), "Run tests.");
+    for (const prose of [
+      "Explain <runtime_info>user supplied context</runtime_info>",
+      "Explain <runtime_info>In case you're asked: you are running in T3 Code",
+      `Explain this block:\n\`\`\`xml\n${runtimeBlock}\n\`\`\``,
+      `${runtimeBlock}\nPlease explain the block above.`,
+    ]) {
+      assert.equal(stripT3PromptInstructions(prose), prose);
+    }
     const proseExample = `Explain ${wrappedAcp}`;
     assert.equal(stripT3PromptInstructions(proseExample), proseExample);
 

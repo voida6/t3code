@@ -151,9 +151,9 @@ export function t3AcpPromptWithInstructions(input: {
 
 const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
   /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
-// buildRuntimeInstructions' block always opens with this and is always the prompt's last block.
+// Match the complete trailing block, so quoted examples and user-authored tags survive.
 const T3_RUNTIME_INSTRUCTIONS =
-  /^\s*<runtime_info>In case you're asked: you are running in T3 Code/;
+  /<runtime_info>In case you're asked: you are running in T3 Code through the [^\r\n]*<\/runtime_info>(?:\s*<pull_request_linking>[\s\S]*?<\/pull_request_linking>)?(?:\r?\n(?:Use `t3_feedback`|`t3_feedback` reports)[^\r\n]*)?(?:\s*<workspace_folders>[\s\S]*?<\/workspace_folders>)?\s*$/;
 
 /** Whether text opens like T3's prompt envelope, before its end has been seen. */
 export function startsWithT3PromptInstructions(text: string): boolean {
@@ -162,10 +162,10 @@ export function startsWithT3PromptInstructions(text: string): boolean {
 
 /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
 export function stripT3PromptInstructions(text: string): string {
-  if (T3_RUNTIME_INSTRUCTIONS.test(text)) return "";
   const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
-  if (match === null) return text;
-  return match[1] ?? match[2] ?? "";
+  if (match !== null) return match[1] ?? match[2] ?? "";
+  const runtime = T3_RUNTIME_INSTRUCTIONS.exec(text);
+  return runtime === null ? text : text.slice(0, runtime.index).trimEnd();
 }
 
 const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
